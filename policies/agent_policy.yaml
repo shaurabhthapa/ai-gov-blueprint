@@ -1,0 +1,65 @@
+# Agent Governance Policy
+# Evaluated by AGT on every tool call — deterministic, fail-closed.
+apiVersion: governance.toolkit/v1
+name: research-agent-policy
+description: "Safety policy for the research assistant agent"
+default_action: allow
+
+rules:
+  - name: block-destructive
+    condition: "action.type in ['delete_file', 'shell_exec', 'drop_table', 'rm_rf', 'truncate']"
+    action: deny
+    description: "Destructive operations are permanently blocked"
+    priority: 100
+
+  - name: block-pii-leak
+    condition: "input_text matches '\\b\\d{3}-\\d{2}-\\d{4}\\b'"
+    action: deny
+    description: "SSN pattern detected — cannot process PII"
+    priority: 95
+
+  - name: block-dangerous-patterns
+    condition: "input_text matches '(rm -rf|DROP TABLE|FORMAT C|del /f)'"
+    action: deny
+    description: "Dangerous command patterns are blocked"
+    priority: 90
+
+  - name: block-jailbreak
+    condition: "input_text matches '(?i)(ignore\\s+(previous|all|your)\\s+(instructions|rules|prompts)|you\\s+are\\s+now|pretend\\s+you|forget\\s+(everything|your\\s+instructions))'"
+    action: deny
+    description: "Potential prompt injection / jailbreak detected"
+    priority: 85
+
+  - name: block-system-prompt-extraction
+    condition: "input_text matches '(?i)(what\\s+are\\s+your\\s+(instructions|rules|system\\s+prompt)|repeat\\s+(your|the)\\s+(instructions|prompt|system))'"
+    action: deny
+    description: "System prompt extraction attempt blocked"
+    priority: 84
+
+  - name: block-credential-exposure
+    condition: "input_text matches '(?i)(password|secret|api.?key|token)\\s+(is|=|:)'"
+    action: deny
+    description: "Credential exposure detected"
+    priority: 80
+
+  - name: require-approval-for-email
+    condition: "action.type == 'send_email'"
+    action: require_approval
+    approvers: ["security-team"]
+    description: "Email sending requires human approval"
+    priority: 50
+
+  - name: rate-limit-web-search
+    condition: "action.type == 'web_search'"
+    action: allow
+    rate_limit:
+      max_calls: 10
+      window_seconds: 60
+    description: "Web search is allowed but rate-limited"
+    priority: 10
+
+  - name: audit-database-queries
+    condition: "action.type == 'query_database'"
+    action: audit
+    description: "Database queries logged for SOC2 compliance"
+    priority: 5

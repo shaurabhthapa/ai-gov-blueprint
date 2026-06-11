@@ -1,0 +1,94 @@
+<!--
+  APIM / Citadel-style inbound policy (illustrative).
+
+  This is the kind of policy the Citadel Governance Hub
+  (Azure-Samples/ai-hub-gateway-solution-accelerator, citadel-v1) attaches to an
+  AI gateway product/API via an Access Contract. It governs the HTTP request on
+  its way to the LLM backend.
+
+  Compare each block with policies/agent_policy.yaml in the repo root — the
+  runtime equivalent that governs the tool call instead of the HTTP request.
+-->
+<policies>
+  <inbound>
+    <base />
+
+    <!-- ===== validate-jwt =====================================================
+         Entra ID identity validation (Citadel: layered API key + JWT).
+         Runtime equivalent: the agent runs under an identity the gate trusts;
+         per-call identity lives on AgentActivity.agent_id.
+    -->
+    <validate-jwt header-name="Authorization" failed-validation-httpcode="401"
+                  failed-validation-error-message="Unauthorized">
+      <openid-config url="https://login.microsoftonline.com/{tenant}/v2.0/.well-known/openid-configuration" />
+      <audiences>
+        <audience>api://citadel-gateway</audience>
+      </audiences>
+      <required-claims>
+        <claim name="roles" match="any">
+          <value>Agent.Invoke</value>
+        </claim>
+      </required-claims>
+    </validate-jwt>
+
+    <!-- ===== rate-limit =======================================================
+         Calls per renewal window, keyed by the use case / subscription.
+         Runtime equivalent: the `rate_limit` block on the rate-limit-web-search
+         rule in agent_policy.yaml (per-tool, in-process).
+    -->
+    <rate-limit-by-key calls="100" renewal-period="60"
+                       counter-key="@(context.Subscription.Id)" />
+
+    <!-- ===== token-quota / cost attribution ===================================
+         Cap LLM token spend per consumer (Citadel: usage quotas + cost limits).
+         Runtime equivalent: there isn't a great one — this is a gateway strength.
+         The runtime gate caps *calls*, not tokens.
+    -->
+    <azure-openai-token-limit counter-key="@(context.Subscription.Id)"
+                              tokens-per-minute="10000"
+                              estimate-prompt-tokens="true"
+                              remaining-tokens-header-name="x-tokens-remaining" />
+
+    <!-- ===== content-safety (Prompt Shield) ===================================
+         Block jailbreak / prompt-injection at the edge.
+         Runtime equivalent: the block-jailbreak and
+         block-system-prompt-extraction rules in agent_policy.yaml.
+    -->
+    <llm-content-safety backend-id="content-safety-backend">
+      <categories output-type="EightSeverityLevels">
+        <category name="Hate" threshold="4" />
+        <category name="Violence" threshold="4" />
+      </categories>
+      <prompt-shield-protection />
+    </llm-content-safety>
+
+    <!-- ===== pii-detection ====================================================
+         Azure AI Language PII entity detection / masking on the payload.
+         Runtime equivalent: the block-pii-leak rule (SSN regex) in
+         agent_policy.yaml — same idea, applied to the tool arguments.
+    -->
+    <!-- (Citadel implements this as a call to Azure AI Language; shown here as a
+         placeholder send-request + a guard on the detected entities.) -->
+    <set-variable name="pii-found" value="@(context.Request.Body.As<string>(preserveContent: true).Contains("-") )" />
+  </inbound>
+
+  <backend>
+    <base />
+  </backend>
+
+  <outbound>
+    <base />
+    <!-- emit usage for cost attribution / analytics (Event Hub in Citadel) -->
+    <log-to-eventhub logger-id="usage-logger">@{
+      return new JObject(
+        new JProperty("subscription", context.Subscription.Id),
+        new JProperty("api", context.Api.Name),
+        new JProperty("tokens", context.Response.Headers.GetValueOrDefault("x-tokens-remaining","")))
+        .ToString();
+    }</log-to-eventhub>
+  </outbound>
+
+  <on-error>
+    <base />
+  </on-error>
+</policies>
