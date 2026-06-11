@@ -216,19 +216,6 @@ Citadel/APIM-style gateway and the runtime gate, so you can see who catches what
     Gateway:  ALLOW  (forwarded to backend)
     Runtime:  HOLD   approval: require-approval-for-email
 ```
-
-And the bigger picture:| | **APIM gateway governance** | **Runtime governance (AGT)** |
-|---|---|---|
-| **Where it sits** | At the network edge, in front of APIs | In-process, in front of each tool call |
-| **What it sees** | HTTP requests: headers, URL, payload | The tool name + the actual arguments + intent |
-| **Catches a local `delete_file`?** | ❌ No — never hits the network | ✅ Yes — blocked before it runs |
-| **Catches PII / a jailbreak in a tool arg?** | ⚠️ Only with deep payload inspection | ✅ Yes — it's a policy condition |
-| **Auth on backend endpoints** | ✅ Its bread and butter | ➖ Not its job |
-| **Token quotas / rate limits on the LLM** | ✅ Excellent | ✅ Can do per-tool limits too |
-| **Human-in-the-loop approval for an action** | ❌ Not really | ✅ `require_approval` is a first-class action |
-| **Audit granularity** | Per HTTP request | Per agent decision, with the matched rule |
-| **Fail-closed on a *decision*** | ❌ Can't see the decision | ✅ Raises before the tool executes |
-
 The short version: **APIM governs the wire. Runtime governance governs the
 decision.** They overlap on things like rate limiting, but only one of them can
 stop an action that never leaves the process.
